@@ -1,0 +1,6 @@
+{
+  "name": "Somnum",
+  "description": "An immersive mystically themed AI companion and novel roleplay chat featuring custom companions, TTS speaking capabilities, and custom-styled Vaelithar Lexicon aesthetics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
