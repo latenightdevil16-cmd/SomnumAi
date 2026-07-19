@@ -1,6 +1,6 @@
 {
-  "name": "Somnum",
-  "description": "An immersive mystically themed AI companion and novel roleplay chat featuring custom companions, TTS speaking capabilities, and custom-styled Vaelithar Lexicon aesthetics.",
+  "name": "Dining Hall Board",
+  "description": "A college dorm app that lets students track who picked up their food or not, view meal statuses, post notices, and view announcements in real time.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

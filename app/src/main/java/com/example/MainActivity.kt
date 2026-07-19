@@ -4,46 +4,39 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.ui.Modifier
 import androidx.lifecycle.ViewModelProvider
-import com.example.ui.MainShell
-import com.example.ui.OnboardingScreen
-import com.example.ui.SomnumViewModel
-import com.example.ui.theme.LocalThemeColors
-import com.example.ui.theme.SomnumThemeTokens
+import com.example.ui.DiningHallViewModel
+import com.example.ui.MainLayout
+import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
+import com.google.firebase.database.FirebaseDatabase
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        
-        // Instantiate the main AndroidViewModel which runs the core operations of the app
-        val viewModel = ViewModelProvider(this)[SomnumViewModel::class.java]
+
+        // Initialize Firebase manually with the project's direct config
+        if (FirebaseApp.getApps(this).isEmpty()) {
+            val options = FirebaseOptions.Builder()
+                .setApiKey("AIzaSyBUnO_5mTukoE6K7QPN_IKmnkZWWHeHzcM")
+                .setApplicationId("1:808298156461:android:1db3106ce6e9a4781a1124")
+                .setDatabaseUrl("https://ma-mas-meals-database-default-rtdb.asia-southeast1.firebasedatabase.app")
+                .setProjectId("ma-mas-meals-database")
+                .build()
+            FirebaseApp.initializeApp(this, options)
+            
+            try {
+                FirebaseDatabase.getInstance().setPersistenceEnabled(true)
+            } catch (e: Exception) {
+                // Ignore if already configured
+            }
+        }
+
+        val viewModel = ViewModelProvider(this)[DiningHallViewModel::class.java]
 
         setContent {
-            val settings by viewModel.settings.collectAsState()
-            val colors = SomnumThemeTokens.getColors(settings.currentTheme)
-            val font = settings.currentFont
-
-            CompositionLocalProvider(LocalThemeColors provides colors) {
-                if (!settings.isOnboarded) {
-                    OnboardingScreen(
-                        viewModel = viewModel,
-                        colors = colors,
-                        fontName = font
-                    )
-                } else {
-                    MainShell(
-                        viewModel = viewModel,
-                        colors = colors,
-                        fontName = font
-                    )
-                }
-            }
+            MainLayout(viewModel = viewModel)
         }
     }
 }

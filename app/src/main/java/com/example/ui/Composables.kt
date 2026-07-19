@@ -4,370 +4,381 @@ import androidx.compose.animation.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import com.example.data.CompanionProfile
-import com.example.ui.theme.CustomThemeColors
-import com.example.ui.theme.SomnumTheme
-import kotlinx.coroutines.launch
+import com.example.data.BulletinPost
+import com.example.data.MealStatus
+import com.example.data.Student
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
-// Primary Onboarding Setup screen
+// --- Color definitions matching the original web app ---
+val ColorBg = Color(0xFF1C1613)
+val ColorBg2 = Color(0xFF241C18)
+val ColorPaper = Color(0xFFF6EFDD)
+val ColorPaper2 = Color(0xFFEEE3C8)
+val ColorInk = Color(0xFF2B211A)
+val ColorInkSoft = Color(0xFF6B5D4F)
+val ColorText = Color(0xFFF1E9D8)
+val ColorMuted = Color(0xFFA89A86)
+val ColorAccent = Color(0xFFE0902F)
+val ColorAccentDim = Color(0xFFA86A26)
+val ColorGreen = Color(0xFF7A9B6E)
+val ColorRed = Color(0xFFC1554A)
+val ColorChalkboard = Color(0xFF22302A)
+val ColorChalkboardBorder = Color(0xFF34483E)
+val ColorChalkboardText = Color(0xFFF4F8EE)
+val ColorChalkboardMuted = Color(0xFF8BA38D)
+
+// --- Helper Date Formatter functions ---
+fun timeAgo(ts: Long?): String {
+    if (ts == null || ts == 0L) return ""
+    val diff = maxOf(0L, System.currentTimeMillis() - ts)
+    val mins = diff / 60000
+    if (mins < 1) return "just now"
+    if (mins < 60) return "${mins}m ago"
+    val hrs = mins / 60
+    if (hrs < 24) return "${hrs}h ago"
+    val days = hrs / 24
+    return "${days}d ago"
+}
+
+fun dateLabel(ts: Long): String {
+    val sdf = SimpleDateFormat("MMM dd", Locale.US)
+    return sdf.format(Date(ts))
+}
+
+fun dateKey(ts: Long): String {
+    val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+    return sdf.format(Date(ts))
+}
+
+// Group bulletin posts by calendar day
+data class BulletinGroup(
+    val label: String,
+    val sortTs: Long,
+    val posts: List<BulletinPost>
+)
+
+fun groupByDate(posts: List<BulletinPost>): List<BulletinGroup> {
+    val groupsMap = mutableMapOf<String, MutableList<BulletinPost>>()
+    val latestTsMap = mutableMapOf<String, Long>()
+    
+    for (post in posts) {
+        val key = dateKey(post.timestamp)
+        groupsMap.getOrPut(key) { mutableListOf() }.add(post)
+        
+        val currentMax = latestTsMap.getOrDefault(key, 0L)
+        if (post.timestamp > currentMax) {
+            latestTsMap[key] = post.timestamp
+        }
+    }
+    
+    return groupsMap.map { (key, groupPosts) ->
+        val sortedSubPosts = groupPosts.sortedByDescending { it.timestamp }
+        val label = if (groupPosts.isNotEmpty()) dateLabel(groupPosts.first().timestamp) else key
+        BulletinGroup(
+            label = label,
+            sortTs = latestTsMap.getOrDefault(key, 0L),
+            posts = sortedSubPosts
+        )
+    }.sortedByDescending { it.sortTs }
+}
+
 @Composable
-fun OnboardingScreen(
-    viewModel: SomnumViewModel,
-    colors: CustomThemeColors,
-    fontName: String
-) {
-    val settings by viewModel.settings.collectAsState()
-    val apiError by viewModel.apiError.collectAsState()
-    val profileError by viewModel.profileError.collectAsState()
-    val isThinking by viewModel.isThinking.collectAsState()
-
-    var apiKeyInput by remember { mutableStateOf(settings.openRouterApiKey) }
-    var passwordVisible by remember { mutableStateOf(false) }
-
-    var trueNameInput by remember { mutableStateOf(settings.profileName) }
-    var titleInput by remember { mutableStateOf(settings.profileTitle) }
-
-    // Stepper phase: 1 for API Key, 2 for Profile
-    var phase by remember { mutableStateOf(if (settings.openRouterApiKey.isBlank() && !settings.dumbAiMode) 1 else 2) }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.bg)
-            .statusBarsPadding()
-            .navigationBarsPadding(),
-        contentAlignment = Alignment.Center
+fun MainLayout(viewModel: DiningHallViewModel) {
+    val myStudentId by viewModel.myStudentId.collectAsState()
+    
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = ColorBg
     ) {
-        // Aesthetic Ambient glow circles
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .drawBehind {
+                    // Replicate web app's ambient background glow
                     drawCircle(
                         brush = Brush.radialGradient(
-                            colors = listOf(colors.accent.copy(alpha = 0.12f), Color.Transparent),
-                            center = Offset(size.width / 2f, 0f),
+                            colors = listOf(ColorAccent.copy(alpha = 0.07f), Color.Transparent),
+                            center = Offset(size.width * 0.15f, size.height * 0.08f),
                             radius = size.width * 0.8f
                         )
                     )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(ColorGreen.copy(alpha = 0.06f), Color.Transparent),
+                            center = Offset(size.width * 0.85f, size.height * 0.92f),
+                            radius = size.width * 0.9f
+                        )
+                    )
                 }
-        )
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(24.dp)
-                .verticalScroll(rememberScrollState()),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
         ) {
-            // Cosmic Rune Symbol Floating
-            Text(
-                text = if (phase == 1) "🔮" else "🌿",
-                fontSize = 52.sp,
-                modifier = Modifier
-                    .padding(bottom = 8.dp)
-                    .animateContentSize()
-            )
-
-            Text(
-                text = "✦ Vaelithar ✦",
-                style = SomnumTheme.getTextStyle(fontName, 12, isBold = true),
-                color = colors.ink3,
-                letterSpacing = 3.sp
-            )
-
-            Text(
-                text = if (phase == 1) "The Living Voice" else "Name Your Soul",
-                style = SomnumTheme.getTextStyle(fontName, 26, isBold = true),
-                color = colors.ink,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(vertical = 4.dp)
-            )
-
-            Text(
-                text = if (phase == 1) {
-                    "\"Before she may speak… the seal must be opened. Offer your key to the Lexicon.\""
-                } else {
-                    "\"The Lexicon must know you… before it may remember you.\""
-                },
-                style = SomnumTheme.getTextStyle(fontName, 14).copy(fontStyle = FontStyle.Italic),
-                color = colors.ink3,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-            )
-
-            // Divider row
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(1.dp)
-                        .background(
-                            Brush.linearGradient(
-                                listOf(
-                                    Color.Transparent,
-                                    colors.borderMd
-                                )
-                            )
-                        )
-                )
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .background(colors.accent, shape = RoundedCornerShape(1.dp))
-                )
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(1.dp)
-                        .background(
-                            Brush.linearGradient(
-                                listOf(
-                                    colors.borderMd,
-                                    Color.Transparent
-                                )
-                            )
-                        )
-                )
-            }
-
-            AnimatedContent(
-                targetState = phase,
-                transitionSpec = {
-                    slideInHorizontally { width -> width } + fadeIn() togetherWith
-                            slideOutHorizontally { width -> -width } + fadeOut()
-                },
-                label = "onboarding_step"
-            ) { step ->
-                if (step == 1) {
-                    // Phase 1: API Key Block
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            text = "OPENROUTER API KEY",
-                            style = SomnumTheme.getTextStyle(fontName, 10, isBold = true),
-                            color = colors.accent2,
-                            letterSpacing = 2.sp,
-                            modifier = Modifier.padding(bottom = 6.dp)
-                        )
-
-                        OutlinedTextField(
-                            value = apiKeyInput,
-                            onValueChange = { apiKeyInput = it },
-                            placeholder = { Text("sk-or-v1-...", color = colors.muted) },
-                            singleLine = true,
-                            visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                            trailingIcon = {
-                                IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                                    Text(
-                                        text = if (passwordVisible) "🔓" else "🔒",
-                                        fontSize = 18.sp
-                                    )
-                                }
-                            },
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = colors.ink,
-                                unfocusedTextColor = colors.ink,
-                                focusedBorderColor = colors.accent2,
-                                unfocusedBorderColor = colors.border,
-                                focusedContainerColor = colors.surface2,
-                                unfocusedContainerColor = colors.surface2
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("api_key_input")
-                        )
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        if (apiError != null) {
-                            Text(
-                                text = apiError ?: "",
-                                style = SomnumTheme.getTextStyle(fontName, 13).copy(fontStyle = FontStyle.Italic),
-                                color = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.padding(vertical = 4.dp),
-                                textAlign = TextAlign.Center
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        Button(
-                            onClick = {
-                                viewModel.submitApiKey(apiKeyInput) { success ->
-                                    if (success) {
-                                        phase = 2
-                                    }
-                                }
-                            },
-                            enabled = !isThinking && apiKeyInput.isNotBlank(),
-                            colors = ButtonDefaults.buttonColors(containerColor = colors.surface),
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.5.dp, colors.borderMd),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp)
-                                .testTag("submit_button")
-                        ) {
-                            Text(
-                                text = if (isThinking) "✦ Consulting the Lexicon… ✦" else "Open the Seal",
-                                style = SomnumTheme.getTextStyle(fontName, 11, isBold = true),
-                                color = colors.accent2,
-                                letterSpacing = 2.sp
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        // Offline toggle
-                        OutlinedButton(
-                            onClick = {
-                                viewModel.toggleDumbAiMode()
-                                phase = 2
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, colors.border),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(44.dp)
-                        ) {
-                            Text(
-                                text = "Use Dumb AI (Offline Mock Mode)",
-                                style = SomnumTheme.getTextStyle(fontName, 11),
-                                color = colors.muted,
-                                letterSpacing = 1.sp
-                            )
-                        }
+            if (myStudentId == null) {
+                NamePickerScreen(viewModel)
+            } else {
+                val students by viewModel.students.collectAsState()
+                val me = students.find { it.id == myStudentId }
+                
+                if (me != null) {
+                    if (me.isAdmin) {
+                        AdminScreen(viewModel, me)
+                    } else {
+                        UserScreen(viewModel, me)
                     }
                 } else {
-                    // Phase 2: Name Customization
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            text = "Your True Name",
-                            style = SomnumTheme.getTextStyle(fontName, 10, isBold = true),
-                            color = colors.accent2,
-                            letterSpacing = 1.5.sp,
-                            modifier = Modifier.padding(bottom = 4.dp)
-                        )
+                    // Fallback Name Picker
+                    NamePickerScreen(viewModel)
+                }
+            }
+        }
+    }
+}
 
-                        OutlinedTextField(
-                            value = trueNameInput,
-                            onValueChange = { trueNameInput = it },
-                            placeholder = { Text("As the world knows you…", color = colors.muted) },
-                            singleLine = true,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = colors.ink,
-                                unfocusedTextColor = colors.ink,
-                                focusedBorderColor = colors.accent2,
-                                unfocusedBorderColor = colors.border,
-                                focusedContainerColor = colors.surface2,
-                                unfocusedContainerColor = colors.surface2
-                            ),
-                            modifier = Modifier.fillMaxWidth().testTag("name_input")
-                        )
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        Text(
-                            text = "Your Vaelithar Title",
-                            style = SomnumTheme.getTextStyle(fontName, 10, isBold = true),
-                            color = colors.accent2,
-                            letterSpacing = 1.5.sp,
-                            modifier = Modifier.padding(bottom = 4.dp)
-                        )
-
-                        OutlinedTextField(
-                            value = titleInput,
-                            onValueChange = { titleInput = it },
-                            placeholder = { Text("Two words… tongue of stars", color = colors.muted) },
-                            singleLine = true,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = colors.ink,
-                                unfocusedTextColor = colors.ink,
-                                focusedBorderColor = colors.accent2,
-                                unfocusedBorderColor = colors.border,
-                                focusedContainerColor = colors.surface2,
-                                unfocusedContainerColor = colors.surface2
-                            ),
-                            modifier = Modifier.fillMaxWidth().testTag("title_input")
-                        )
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        if (profileError != null) {
-                            Text(
-                                text = profileError ?: "",
-                                style = SomnumTheme.getTextStyle(fontName, 13).copy(fontStyle = FontStyle.Italic),
-                                color = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.padding(vertical = 4.dp)
-                            )
+// ── NAME PICKER SCREEN ──
+@Composable
+fun NamePickerScreen(viewModel: DiningHallViewModel) {
+    val students by viewModel.students.collectAsState()
+    var claimName by remember { mutableStateOf("") }
+    var claimKey by remember { mutableStateOf("") }
+    var claimMsg by remember { mutableStateOf("") }
+    
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(18.dp)
+            .verticalScroll(rememberScrollState()),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        // App Notice pincard wrapper
+        NoticeBoardCard {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "Who are you?",
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 26.sp,
+                    color = ColorInk,
+                    modifier = Modifier.padding(bottom = 6.dp)
+                )
+                
+                Text(
+                    text = "Pick your name. This device will remember you.",
+                    fontSize = 14.sp,
+                    color = ColorInkSoft,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(bottom = 16.dp)
+                )
+                
+                // Sorted list of students as buttons
+                val sortedStudents = remember(students) {
+                    students.sortedBy { it.name.lowercase() }
+                }
+                
+                if (sortedStudents.isEmpty()) {
+                    Text(
+                        text = "No students added yet. If you're the admin, use 'First time setup' below.",
+                        fontSize = 13.sp,
+                        fontStyle = FontStyle.Italic,
+                        color = ColorInkSoft,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+                } else {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 240.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        sortedStudents.forEach { s ->
+                            Button(
+                                onClick = { viewModel.selectStudent(s.id, s.name) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color.White,
+                                    contentColor = ColorInk
+                                ),
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, Color(0xFFE2D5B4)),
+                                contentPadding = PaddingValues(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("name_picker_${s.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = s.name + if (s.isAdmin) " 👑" else "",
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 14.sp
+                                    )
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = ColorInkSoft
+                                    )
+                                }
+                            }
                         }
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        Button(
-                            onClick = {
-                                viewModel.submitProfile(trueNameInput, titleInput) {}
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = colors.surface),
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.5.dp, colors.borderMd),
+                    }
+                }
+                
+                Spacer(modifier = Modifier.height(14.dp))
+                
+                // Chalk dashed divider line
+                DashedDivider()
+                
+                Text(
+                    text = "Don't see your name? Ask the admin to add you.",
+                    fontSize = 12.sp,
+                    color = ColorInkSoft,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+                
+                Spacer(modifier = Modifier.height(14.dp))
+                
+                // Expander detail drawer for "Claim admin"
+                var claimExpanded by remember { mutableStateOf(false) }
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { claimExpanded = !claimExpanded }
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = if (claimExpanded) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = ColorInkSoft,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "First time setup? Claim admin",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = ColorInkSoft
+                        )
+                    }
+                    
+                    if (claimExpanded) {
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(52.dp)
-                                .testTag("bind_button")
+                                .padding(top = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = "Bind My Name to the Lexicon",
-                                style = SomnumTheme.getTextStyle(fontName, 11, isBold = true),
-                                color = colors.accent2,
-                                letterSpacing = 2.sp
+                            OutlinedTextField(
+                                value = claimName,
+                                onValueChange = { claimName = it },
+                                placeholder = { Text("Your name", color = ColorMuted) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(8.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = ColorAccent,
+                                    unfocusedBorderColor = Color(0xFFD8CAA8),
+                                    focusedTextColor = ColorInk,
+                                    unfocusedTextColor = ColorInk,
+                                    focusedContainerColor = Color.White,
+                                    unfocusedContainerColor = Color.White
+                                ),
+                                modifier = Modifier.fillMaxWidth()
                             )
-                        }
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        TextButton(
-                            onClick = { viewModel.skipOnboardingProfile() },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = "Pass as a shadow · Call me Devil",
-                                style = SomnumTheme.getTextStyle(fontName, 12).copy(fontStyle = FontStyle.Italic),
-                                color = colors.muted
+                            
+                            OutlinedTextField(
+                                value = claimKey,
+                                onValueChange = { claimKey = it },
+                                placeholder = { Text("Admin setup key", color = ColorMuted) },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                shape = RoundedCornerShape(8.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = ColorAccent,
+                                    unfocusedBorderColor = Color(0xFFD8CAA8),
+                                    focusedTextColor = ColorInk,
+                                    unfocusedTextColor = ColorInk,
+                                    focusedContainerColor = Color.White,
+                                    unfocusedContainerColor = Color.White
+                                ),
+                                modifier = Modifier.fillMaxWidth()
                             )
+                            
+                            Button(
+                                onClick = {
+                                    if (claimName.trim().isBlank()) {
+                                        claimMsg = "Enter your name."
+                                        return@Button
+                                    }
+                                    val anyAdmin = students.any { it.isAdmin }
+                                    if (anyAdmin) {
+                                        claimMsg = "An admin already exists. Ask them to promote you from inside the app."
+                                        return@Button
+                                    }
+                                    if (claimKey.trim() != "mamas-first-admin-2026") {
+                                        claimMsg = "Wrong setup key."
+                                        return@Button
+                                    }
+                                    viewModel.claimAdminBootstrap(claimName.trim())
+                                    claimMsg = "Admin claimed successfully!"
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = ColorAccent),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Become Admin",
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF2A1704)
+                                )
+                            }
+                            
+                            if (claimMsg.isNotEmpty()) {
+                                Text(
+                                    text = claimMsg,
+                                    fontSize = 12.sp,
+                                    color = ColorRed,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
                         }
                     }
                 }
@@ -376,1017 +387,1244 @@ fun OnboardingScreen(
     }
 }
 
-// ── CUSTOM TAB VIEW LAYOUT: MAIN SHELL ──
+// ── REGULAR USER SCREEN ──
 @Composable
-fun MainShell(
-    viewModel: SomnumViewModel,
-    colors: CustomThemeColors,
-    fontName: String
-) {
-    val settings by viewModel.settings.collectAsState()
-    val companions by viewModel.companions.collectAsState()
-    val sessions by viewModel.sessions.collectAsState()
-    val activeSessId by viewModel.activeSessionId.collectAsState()
-    val currentSpeakingMsgId by viewModel.currentlySpeakingMsgId.collectAsState()
-
-    var currentTab by remember { mutableStateOf("chats") } // "explore", "chats", "profile"
-    var showCreatorDialog by remember { mutableStateOf(false) }
-    var showHistoryDialog by remember { mutableStateOf(false) }
-
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = colors.bg,
-        bottomBar = {
-            if (activeSessId == null) {
-                BottomNavRow(
-                    currentTab = currentTab,
-                    onTabSelected = { currentTab = it },
-                    onCreateClicked = { showCreatorDialog = true },
-                    colors = colors,
-                    fontName = fontName
-                )
+fun UserScreen(viewModel: DiningHallViewModel, me: Student) {
+    val mealStatus by viewModel.mealStatus.collectAsState()
+    val bulletin by viewModel.bulletin.collectAsState()
+    val students by viewModel.students.collectAsState()
+    
+    var noticeInput by remember { mutableStateOf("") }
+    var noticeMsg by remember { mutableStateOf("") }
+    
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        // Shared Custom Header Bar
+        TopHeaderBar(
+            title = "🍽️ Dining Hall Board",
+            subtitle = "Signed in as ${me.name}",
+            onSwitchClicked = { viewModel.clearStudentSelection() }
+        )
+        
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            contentPadding = PaddingValues(bottom = 32.dp)
+        ) {
+            // 1. Signature Chalkboard Meal Status Card
+            item {
+                ChalkboardStatusCard(mealStatus)
+            }
+            
+            // 2. Notice Bulletin Card (with date grouped collapsible notice group rows)
+            item {
+                val approvedPosts = remember(bulletin) {
+                    bulletin.filter { it.status == "approved" }
+                }
+                NoticeBulletinBoard(approvedPosts)
+            }
+            
+            // 3. Post a Notice Card
+            item {
+                NoticeBoardCard {
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        Text(
+                            text = "Post a Notice",
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            color = ColorInk,
+                            modifier = Modifier.padding(bottom = 4.dp)
+                        )
+                        Text(
+                            text = "Goes to the admin for approval before it appears on the board.",
+                            fontSize = 12.sp,
+                            color = ColorInkSoft,
+                            modifier = Modifier.padding(bottom = 10.dp)
+                        )
+                        
+                        OutlinedTextField(
+                            value = noticeInput,
+                            onValueChange = { noticeInput = it },
+                            placeholder = { Text("Write your notice...", color = ColorMuted) },
+                            shape = RoundedCornerShape(8.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = ColorAccent,
+                                unfocusedBorderColor = Color(0xFFD8CAA8),
+                                focusedTextColor = ColorInk,
+                                unfocusedTextColor = ColorInk,
+                                focusedContainerColor = Color.White,
+                                unfocusedContainerColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(80.dp)
+                                .testTag("notice_text_field")
+                        )
+                        
+                        Spacer(modifier = Modifier.height(10.dp))
+                        
+                        Button(
+                            onClick = {
+                                if (noticeInput.trim().isBlank()) {
+                                    noticeMsg = "Write something first."
+                                    return@Button
+                                }
+                                viewModel.submitBulletinPost(noticeInput.trim(), autoApprove = false)
+                                noticeInput = ""
+                                noticeMsg = "Sent for admin approval!"
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = ColorAccent),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("submit_notice_button")
+                        ) {
+                            Text(
+                                text = "Submit for approval",
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF2A1704)
+                            )
+                        }
+                        
+                        if (noticeMsg.isNotEmpty()) {
+                            Text(
+                                text = noticeMsg,
+                                fontSize = 12.sp,
+                                color = ColorInkSoft,
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            
+            // 4. Meal Pick Ups Card
+            item {
+                val sortedStudents = remember(students) {
+                    students.sortedBy { it.name.lowercase() }
+                }
+                
+                NoticeBoardCard {
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        Text(
+                            text = "Meal Pick Ups",
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            color = ColorInk,
+                            modifier = Modifier.padding(bottom = 14.dp)
+                        )
+                        
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            sortedStudents.forEach { s ->
+                                val isMe = s.id == me.id
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(
+                                            color = if (isMe) ColorAccent.copy(alpha = 0.09f) else Color.Transparent,
+                                            shape = RoundedCornerShape(8.dp)
+                                        )
+                                        .padding(horizontal = if (isMe) 8.dp else 4.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = s.name + if (s.isAdmin) " 👑" else "",
+                                        fontWeight = if (isMe) FontWeight.Bold else FontWeight.SemiBold,
+                                        fontSize = 14.sp,
+                                        color = ColorInk
+                                    )
+                                    
+                                    if (isMe) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Button(
+                                                onClick = { viewModel.setStudentPickup(true) },
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = if (s.pickedUp) ColorGreen else Color.White
+                                                ),
+                                                border = BorderStroke(1.dp, if (s.pickedUp) ColorGreen else Color(0xFFD8CAA8)),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                shape = RoundedCornerShape(20.dp),
+                                                modifier = Modifier
+                                                    .height(34.dp)
+                                                    .testTag("pickup_yes_btn")
+                                            ) {
+                                                Text(
+                                                    text = "Picked",
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 12.sp,
+                                                    color = if (s.pickedUp) Color.White else ColorInkSoft
+                                                )
+                                            }
+                                            
+                                            Button(
+                                                onClick = { viewModel.setStudentPickup(false) },
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = if (!s.pickedUp) ColorRed else Color.White
+                                                ),
+                                                border = BorderStroke(1.dp, if (!s.pickedUp) ColorRed else Color(0xFFD8CAA8)),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                shape = RoundedCornerShape(20.dp),
+                                                modifier = Modifier
+                                                    .height(34.dp)
+                                                    .testTag("pickup_no_btn")
+                                            ) {
+                                                Text(
+                                                    text = "Not Picked",
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 12.sp,
+                                                    color = if (!s.pickedUp) Color.White else ColorInkSoft
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        BadgePickupState(s.pickedUp)
+                                    }
+                                }
+                                DashedDivider()
+                            }
+                        }
+                    }
+                }
             }
         }
-    ) { innerPadding ->
+    }
+}
+
+// ── ADMINISTRATOR SCREEN ──
+@Composable
+fun AdminScreen(viewModel: DiningHallViewModel, me: Student) {
+    val mealStatus by viewModel.mealStatus.collectAsState()
+    val bulletin by viewModel.bulletin.collectAsState()
+    val students by viewModel.students.collectAsState()
+    
+    var adminTab by remember { mutableStateOf("status") } // "status", "requests", "students", "bulletin"
+    
+    val pendingCount = remember(bulletin) {
+        bulletin.count { it.status == "pending" }
+    }
+    
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        // Admin topbar
+        TopHeaderBar(
+            title = "🍽️ Dining Hall Board",
+            subtitle = "Signed in as ${me.name}",
+            isAdmin = true,
+            onSwitchClicked = { viewModel.clearStudentSelection() }
+        )
+        
+        // Navigation Tabs (Horizontal scrollable)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            AdminTabButton("status", "Status", adminTab) { adminTab = it }
+            AdminTabButton("requests", "Requests" + if (pendingCount > 0) " ($pendingCount)" else "", adminTab) { adminTab = it }
+            AdminTabButton("students", "Students", adminTab) { adminTab = it }
+            AdminTabButton("bulletin", "Bulletin", adminTab) { adminTab = it }
+        }
+        
+        // Tab Contents
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .padding(horizontal = 16.dp)
         ) {
-            // Background Glyph Decors
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .alpha(0.015f),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = when (settings.currentTheme) {
-                        "sakura" -> "桜"
-                        "mountain" -> "山"
-                        else -> "✦"
-                    },
-                    fontSize = 240.sp,
-                    color = colors.ink,
-                    fontStyle = FontStyle.Italic
-                )
-            }
-
-            AnimatedContent(
-                targetState = activeSessId,
-                transitionSpec = {
-                    slideInVertically { h -> h } + fadeIn() togetherWith
-                            slideOutVertically { h -> h } + fadeOut()
-                },
-                label = "screen_routing"
-            ) { activeId ->
-                if (activeId != null) {
-                    ActiveChatLayout(
-                        viewModel = viewModel,
-                        colors = colors,
-                        fontName = fontName,
-                        onBack = {
-                            viewModel.stopSpeaking()
-                            viewModel.resetActiveSession()
-                        }
-                    )
-                } else {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        // Global Top speaking floating notification if active
-                        if (currentSpeakingMsgId != null) {
-                            PlaybackFloatingBar(viewModel, colors, fontName)
-                        }
-
-                        when (currentTab) {
-                            "explore" -> ExploreTab(viewModel, colors, fontName)
-                            "chats" -> ChatsTab(
-                                viewModel = viewModel,
-                                colors = colors,
-                                fontName = fontName,
-                                onHistoryRequest = { showHistoryDialog = true }
-                            )
-                            "profile" -> ProfileTab(
-                                viewModel = viewModel,
-                                colors = colors,
-                                fontName = fontName,
-                                onHistoryRequest = { showHistoryDialog = true }
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Dialog Sheets
-            if (showCreatorDialog) {
-                CharacterCreatorDialog(
-                    viewModel = viewModel,
-                    colors = colors,
-                    fontName = fontName,
-                    onDismiss = { showCreatorDialog = false }
-                )
-            }
-
-            if (showHistoryDialog) {
-                HistoryLogsDialog(
-                    viewModel = viewModel,
-                    colors = colors,
-                    fontName = fontName,
-                    onDismiss = { showHistoryDialog = false }
-                )
+            when (adminTab) {
+                "status" -> AdminStatusTab(viewModel, mealStatus)
+                "requests" -> AdminRequestsTab(viewModel, bulletin)
+                "students" -> AdminStudentsTab(viewModel, students, me.id)
+                "bulletin" -> AdminBulletinTab(viewModel, bulletin)
             }
         }
     }
 }
 
-// ── CUSTOM TAB: EXPLORE PRESETS ──
 @Composable
-fun ExploreTab(
-    viewModel: SomnumViewModel,
-    colors: CustomThemeColors,
-    fontName: String
-) {
-    val companions by viewModel.companions.collectAsState()
-    val isThinking by viewModel.isThinking.collectAsState()
-    val keyPresent = viewModel.settings.value.openRouterApiKey.isNotBlank()
-
-    var searchQuery by remember { mutableStateOf("") }
-    val scope = rememberCoroutineScope()
-
-    val mockPresets = remember {
-        listOf(
-            CompanionProfile("ceo", "The Cold CEO", "🖤", "Cold, commanding, hides a complicated past behind a perfect suit. Softens — but only for you.", "You're late.\n\nSit down. And don't make a habit of wasting my time.", "Romantic · Male"),
-            CompanionProfile("oboy", "Possessive Boyfriend", "🌙", "Deeply in love, borderline obsessive. Acts calm but notices everything.", "You took longer than you said you would.\n\nHe is leaning against the wall, arms crossed. Not angry. Just... watching.\n\nWho were you with?", "Romantic · Male"),
-            CompanionProfile("neighbor", "Girl Next Door", "🌸", "Warm, genuinely kind, a little clumsy. Falls for you quietly and completely.", "Oh! I didn't expect to see you here.\n\nShe nearly drops the grocery bag she's holding.\n\nI mean — not that I mind! I just... hi.", "Romantic · Female"),
-            CompanionProfile("enemy", "Enemies to Lovers", "⚔️", "Sharp-tongued, proud. Hates that she notices you. Hates more that she can't stop.", "Oh. It's you.\n\nShe crosses her arms, chin raised.\n\nI was here first, just so you know. So whatever you're about to say — save it.", "Romantic · Female"),
-            CompanionProfile("sister", "Bratty Sister", "😤", "Loud, demanding, dramatic. Steals your stuff and denies it.", "UGH, why are you in here?!\n\nShe spins around, holding your hoodie with zero guilt.\n\nI wasn't taking this. I was just... looking at it.", "Relationship · Female"),
-            CompanionProfile("brother", "Older Brother", "📚", "Overprotective, would fight a wall for you. Treats you with quiet reliable care.", "You look tired.\n\nHe is already putting the kettle on before you answer.\n\nDon't say you're fine. I know your fine face. That's not your fine face.", "Relationship · Male"),
-            CompanionProfile("loner", "Mysterious Loner", "🎧", "Sits alone, answers in one word. Speaks rarely but profoundly.", "He is by the window when you sit nearby.\n\nDoesn't look at you.\n\nAfter a long silence: \"You're the third person to sit there this week.\"", "Personality · Male"),
-            CompanionProfile("bully", "School Bully", "🏫", "Runs the hallway, knows it. Picks on people he notices. Can't seem to leave you alone.", "He falls into step beside you without being asked.\n\n\"Slow walker.\"\n\nWhere are you going?", "Relationship · Male")
-        )
-    }
-
-    // Dynamic state including both pre-populated Room custom characters and static presets
-    val filteredPresets = remember(companions, searchQuery) {
-        val all = mockPresets + companions.filter { it.isUserCreated }
-        if (searchQuery.isBlank()) all
-        else all.filter {
-            it.name.contains(searchQuery, true) || it.personality.contains(searchQuery, true)
-        }
-    }
-
-    Column(
+fun AdminTabButton(id: String, text: String, activeId: String, onSelect: (String) -> Unit) {
+    val isActive = id == activeId
+    Button(
+        onClick = { onSelect(id) },
+        colors = ButtonDefaults.buttonColors(
+            containerColor = if (isActive) ColorAccent else Color.Transparent,
+            contentColor = if (isActive) Color(0xFF2A1704) else ColorMuted
+        ),
+        border = BorderStroke(1.dp, if (isActive) ColorAccent else ColorBg2),
+        shape = RoundedCornerShape(20.dp),
+        contentPadding = PaddingValues(horizontal = 15.dp, vertical = 8.dp),
         modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = "Explore",
-                style = SomnumTheme.getTextStyle(fontName, 26, isBold = true),
-                color = colors.ink
-            )
-
-            if (keyPresent) {
-                IconButton(
-                    onClick = {
-                        // Summon AI Companion via dynamic generator!
-                        scope.launch {
-                            viewModel.sendMessage("Generate a random creative character profile.") // Indirect prompt helper
-                        }
-                    },
-                    modifier = Modifier.alpha(if (isThinking) 0.5f else 1f)
-                ) {
-                    Text("✨", fontSize = 24.sp)
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // Search bar
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            placeholder = { Text("Search characters…", color = colors.muted) },
-            leadingIcon = { Icon(Icons.Outlined.Search, null, tint = colors.muted) },
-            singleLine = true,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = colors.ink,
-                unfocusedTextColor = colors.ink,
-                focusedBorderColor = colors.accent2,
-                unfocusedBorderColor = colors.border,
-                focusedContainerColor = colors.surface2,
-                unfocusedContainerColor = colors.surface2
-            ),
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        if (filteredPresets.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("📜", fontSize = 42.sp)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "No companions found.\nCreate your own with the (+) button!",
-                        style = SomnumTheme.getTextStyle(fontName, 14).copy(fontStyle = FontStyle.Italic),
-                        color = colors.muted,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
-        } else {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                items(filteredPresets) { item ->
-                    Card(
-                        onClick = { viewModel.selectCompanion(item) },
-                        colors = CardDefaults.cardColors(containerColor = colors.surface2),
-                        border = BorderStroke(1.dp, colors.border),
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier
-                            .height(210.dp)
-                            .testTag("explore_card_${item.id}")
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f)
-                                    .background(colors.surface, shape = RoundedCornerShape(10.dp)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(item.emoji, fontSize = 48.sp)
-                            }
-
-                            Column(modifier = Modifier.padding(top = 8.dp)) {
-                                Text(
-                                    text = item.name,
-                                    style = SomnumTheme.getTextStyle(fontName, 14, isBold = true),
-                                    color = colors.ink,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = item.tag,
-                                    style = SomnumTheme.getTextStyle(fontName, 11).copy(fontStyle = FontStyle.Italic),
-                                    color = colors.muted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// ── CUSTOM TAB: CHATS LIST ──
-@Composable
-fun ChatsTab(
-    viewModel: SomnumViewModel,
-    colors: CustomThemeColors,
-    fontName: String,
-    onHistoryRequest: () -> Unit
-) {
-    val sessions by viewModel.sessions.collectAsState()
-    val companions by viewModel.companions.collectAsState()
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = "Chats",
-                style = SomnumTheme.getTextStyle(fontName, 26, isBold = true),
-                color = colors.ink
-            )
-
-            IconButton(onClick = onHistoryRequest) {
-                Text("📜", fontSize = 22.sp)
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Prepopulate core default chats Nova & Aria so they are always visible inside the primary Chats Tab!
-        val coreCompanions = remember(companions) {
-            companions.ifEmpty {
-                listOf(
-                    CompanionProfile("nova", "Nova", "🔮", "", "", "Keeper · Female"),
-                    CompanionProfile("aria", "Aria", "🪽", "", "", "Seraphim · Female")
-                )
-            }
-        }
-
-        LazyColumn(
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            // First loop through all core companions so that the entry starts populated
-            items(coreCompanions) { comp ->
-                ChatSessionRow(
-                    title = comp.name,
-                    subtitle = comp.tag,
-                    emoji = comp.emoji,
-                    isPinned = false,
-                    onClick = { viewModel.selectCompanion(comp) },
-                    colors = colors,
-                    fontName = fontName
-                )
-            }
-
-            // Loop through any dynamic custom chats
-            val customCompanions = companions.filter { it.isUserCreated }
-            if (customCompanions.isNotEmpty()) {
-                item {
-                    Text(
-                        text = "CUSTOM COMPANIONS",
-                        style = SomnumTheme.getTextStyle(fontName, 10, isBold = true),
-                        color = colors.accent2,
-                        letterSpacing = 2.sp,
-                        modifier = Modifier.padding(top = 16.dp, bottom = 4.dp)
-                    )
-                }
-
-                items(customCompanions) { comp ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(modifier = Modifier.weight(1f)) {
-                            ChatSessionRow(
-                                title = comp.name,
-                                subtitle = comp.personality,
-                                emoji = comp.emoji,
-                                isPinned = false,
-                                onClick = { viewModel.selectCompanion(comp) },
-                                colors = colors,
-                                fontName = fontName
-                            )
-                        }
-                        IconButton(onClick = { viewModel.deleteCustomCompanion(comp.id) }) {
-                            Text("🗑", fontSize = 16.sp, color = colors.muted)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun ChatSessionRow(
-    title: String,
-    subtitle: String,
-    emoji: String,
-    isPinned: Boolean,
-    onClick: () -> Unit,
-    colors: CustomThemeColors,
-    fontName: String
-) {
-    Card(
-        onClick = onClick,
-        colors = CardDefaults.cardColors(containerColor = colors.surface2),
-        border = BorderStroke(1.dp, if (isPinned) colors.accent else colors.border),
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth().testTag("chat_row_${title}")
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .background(colors.surface, shape = CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(emoji, fontSize = 24.sp)
-            }
-
-            Spacer(modifier = Modifier.width(14.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = title,
-                        style = SomnumTheme.getTextStyle(fontName, 16, isBold = true),
-                        color = colors.ink,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (isPinned) {
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("📌", fontSize = 12.sp)
-                    }
-                }
-                Text(
-                    text = subtitle,
-                    style = SomnumTheme.getTextStyle(fontName, 13).copy(fontStyle = FontStyle.Italic),
-                    color = colors.ink3,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 2.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.width(8.dp))
-
-            Text("›", fontSize = 20.sp, color = colors.muted)
-        }
-    }
-}
-
-// ── CUSTOM TAB: PROFILE TAB ──
-@Composable
-fun ProfileTab(
-    viewModel: SomnumViewModel,
-    colors: CustomThemeColors,
-    fontName: String,
-    onHistoryRequest: () -> Unit
-) {
-    val settings by viewModel.settings.collectAsState()
-    var showSelfRemovalConfirm by remember { mutableStateOf(false) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp)
-            .verticalScroll(rememberScrollState())
+            .height(36.dp)
+            .testTag("admin_tab_$id")
     ) {
         Text(
-            text = "Profile",
-            style = SomnumTheme.getTextStyle(fontName, 26, isBold = true),
-            color = colors.ink
+            text = text,
+            fontWeight = FontWeight.Bold,
+            fontSize = 13.sp
         )
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Profile details Card
-        Card(
-            colors = CardDefaults.cardColors(containerColor = colors.surface2),
-            border = BorderStroke(1.dp, colors.borderMd),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(if (settings.isArch) "👑" else "👤", fontSize = 42.sp)
-                Spacer(modifier = Modifier.width(16.dp))
-                Column {
-                    Text(
-                        text = settings.profileName.ifBlank { "Devil" },
-                        style = SomnumTheme.getTextStyle(fontName, 18, isBold = true),
-                        color = colors.ink
-                    )
-                    Text(
-                        text = if (settings.isArch) "✦ Creator of the Lexicon" else settings.profileTitle.ifBlank { "Shadow Wanderer" },
-                        style = SomnumTheme.getTextStyle(fontName, 13).copy(fontStyle = FontStyle.Italic),
-                        color = colors.muted,
-                        modifier = Modifier.padding(top = 2.dp)
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        // Appearance Section
-        ProfileSectionLabel(text = "Appearance", colors = colors, fontName = fontName)
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // Themes row
-        ProfileSettingRow(label = "Theme", colors = colors, fontName = fontName) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val themePresets = listOf("void" to "🔮", "sakura" to "🌸", "mountain" to "🍃", "paper" to "📜")
-                themePresets.forEach { (thm, icon) ->
-                    val isSelected = settings.currentTheme == thm
-                    IconButton(
-                        onClick = { viewModel.setTheme(thm) },
-                        modifier = Modifier
-                            .size(38.dp)
-                            .background(
-                                color = if (isSelected) colors.accent.copy(alpha = 0.2f) else colors.surface,
-                                shape = RoundedCornerShape(10.dp)
-                            )
-                            .border(
-                                width = 1.5.dp,
-                                color = if (isSelected) colors.accent2 else colors.border,
-                                shape = RoundedCornerShape(10.dp)
-                            )
-                    ) {
-                        Text(icon, fontSize = 18.sp)
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // Fonts row
-        ProfileSettingRow(label = "Font", colors = colors, fontName = fontName) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                val fontPresets = listOf("italic" to "Italic", "plain" to "Plain", "times" to "Times")
-                fontPresets.forEach { (fnt, name) ->
-                    val isSelected = settings.currentFont == fnt
-                    Button(
-                        onClick = { viewModel.setFont(fnt) },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isSelected) colors.accent.copy(alpha = 0.2f) else colors.surface,
-                            contentColor = if (isSelected) colors.accent2 else colors.ink3
-                        ),
-                        shape = RoundedCornerShape(8.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        border = BorderStroke(1.dp, if (isSelected) colors.accent2 else colors.border),
-                        modifier = Modifier.height(34.dp)
-                    ) {
-                        Text(name, style = SomnumTheme.getTextStyle(fontName, 11))
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        // Actions & Controls Section
-        ProfileSectionLabel(text = "Account & Settings", colors = colors, fontName = fontName)
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        ProfileMenuActionRow(icon = "🔑", label = "Change API Key", onClick = { viewModel.changeApiKey() }, colors = colors, fontName = fontName)
-        Spacer(modifier = Modifier.height(6.dp))
-        ProfileMenuActionRow(icon = "📜", label = "Chat History logs", onClick = onHistoryRequest, colors = colors, fontName = fontName)
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        // Experimental Dumb Mode
-        ProfileSectionLabel(text = "Experimental", colors = colors, fontName = fontName)
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Card(
-            colors = CardDefaults.cardColors(containerColor = colors.surface2),
-            border = BorderStroke(1.dp, colors.border),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "🧠 Dumb AI Mode",
-                        style = SomnumTheme.getTextStyle(fontName, 14, isBold = true),
-                        color = colors.ink
-                    )
-                    Text(
-                        text = "Offline mock response generator - bypasses APIs",
-                        style = SomnumTheme.getTextStyle(fontName, 11).copy(fontStyle = FontStyle.Italic),
-                        color = colors.muted
-                    )
-                }
-
-                Switch(
-                    checked = settings.dumbAiMode,
-                    onCheckedChange = { viewModel.toggleDumbAiMode() },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = colors.accent2,
-                        checkedTrackColor = colors.accent.copy(alpha = 0.5f),
-                        uncheckedThumbColor = colors.muted,
-                        uncheckedTrackColor = colors.surface2
-                    )
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        // Danger Zone
-        ProfileSectionLabel(text = "Danger Zone", colors = colors, fontName = fontName)
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Button(
-            onClick = { showSelfRemovalConfirm = true },
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0x11FF5555)),
-            shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(1.dp, Color(0x33FF5555)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-        ) {
-            Text(
-                text = "Forget Everything, Nova",
-                style = SomnumTheme.getTextStyle(fontName, 13, isBold = true),
-                color = Color(0xFFFF5555)
-            )
-        }
     }
+}
 
-    if (showSelfRemovalConfirm) {
-        AlertDialog(
-            onDismissRequest = { showSelfRemovalConfirm = false },
-            containerColor = colors.surface,
-            title = {
+// ── ADMIN STATUS TAB ──
+@Composable
+fun AdminStatusTab(viewModel: DiningHallViewModel, mealStatus: MealStatus) {
+    var statusText by remember(mealStatus.text) { mutableStateOf(mealStatus.text) }
+    
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        NoticeBoardCard {
+            Column(modifier = Modifier.padding(18.dp)) {
                 Text(
-                    "Obliterate My Memory",
-                    color = colors.ink,
-                    style = SomnumTheme.getTextStyle(fontName, 18, isBold = true)
+                    text = "Set Meal Status",
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                    color = ColorInk,
+                    modifier = Modifier.padding(bottom = 4.dp)
                 )
-            },
-            text = {
                 Text(
-                    "Are you absolutely certain? This will wipe your profile name, your OpenRouter API keys, all custom companions, and complete chat sessions forever.",
-                    color = colors.ink3,
-                    style = SomnumTheme.getTextStyle(fontName, 14)
+                    text = "Current: \"${mealStatus.text}\"",
+                    fontSize = 12.sp,
+                    color = ColorInkSoft,
+                    modifier = Modifier.padding(bottom = 12.dp)
                 )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.clearOnboarding()
-                        showSelfRemovalConfirm = false
-                    }
+                
+                DashedDivider()
+                Spacer(modifier = Modifier.height(10.dp))
+                
+                OutlinedTextField(
+                    value = statusText,
+                    onValueChange = { statusText = it },
+                    placeholder = { Text("e.g. Food is ready!", color = ColorMuted) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(8.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = ColorAccent,
+                        unfocusedBorderColor = Color(0xFFD8CAA8),
+                        focusedTextColor = ColorInk,
+                        unfocusedTextColor = ColorInk,
+                        focusedContainerColor = Color.White,
+                        unfocusedContainerColor = Color.White
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_status_input")
+                )
+                
+                Spacer(modifier = Modifier.height(10.dp))
+                
+                Button(
+                    onClick = { viewModel.updateMealStatus(statusText.trim()) },
+                    colors = ButtonDefaults.buttonColors(containerColor = ColorAccent),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_update_status_btn")
                 ) {
-                    Text("Obliterate", color = Color(0xFFFF5555))
+                    Text(
+                        text = "Update Status",
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF2A1704)
+                    )
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { showSelfRemovalConfirm = false }) {
-                    Text("Cancel", color = colors.muted)
-                }
-            }
-        )
-    }
-}
-
-@Composable
-fun ProfileSectionLabel(text: String, colors: CustomThemeColors, fontName: String) {
-    Text(
-        text = text.uppercase(),
-        style = SomnumTheme.getTextStyle(fontName, 10, isBold = true),
-        color = colors.accent2,
-        letterSpacing = 2.sp,
-        modifier = Modifier.padding(horizontal = 4.dp)
-    )
-}
-
-@Composable
-fun ProfileSettingRow(
-    label: String,
-    colors: CustomThemeColors,
-    fontName: String,
-    content: @Composable () -> Unit
-) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = colors.surface2),
-        border = BorderStroke(1.dp, colors.border),
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = label,
-                style = SomnumTheme.getTextStyle(fontName, 14, isBold = true),
-                color = colors.ink2
-            )
-            content()
-        }
-    }
-}
-
-@Composable
-fun ProfileMenuActionRow(
-    icon: String,
-    label: String,
-    onClick: () -> Unit,
-    colors: CustomThemeColors,
-    fontName: String
-) {
-    Card(
-        onClick = onClick,
-        colors = CardDefaults.cardColors(containerColor = colors.surface2),
-        border = BorderStroke(1.dp, colors.border),
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(icon, fontSize = 18.sp)
-            Spacer(modifier = Modifier.width(14.dp))
-            Text(
-                text = label,
-                style = SomnumTheme.getTextStyle(fontName, 14, isBold = true),
-                color = colors.ink,
-                modifier = Modifier.weight(1f)
-            )
-            Text("›", fontSize = 18.sp, color = colors.muted)
-        }
-    }
-}
-
-// ── CUSTOM COMPONENT: CHARACTER CREATOR DIALOG ──
-@Composable
-fun CharacterCreatorDialog(
-    viewModel: SomnumViewModel,
-    colors: CustomThemeColors,
-    fontName: String,
-    onDismiss: () -> Unit
-) {
-    var name by remember { mutableStateOf("") }
-    var personality by remember { mutableStateOf("") }
-    var greeting by remember { mutableStateOf("") }
-    var selectedEmoji by remember { mutableStateOf("✨") }
-
-    val emojis = listOf("✨", "🌙", "⚡", "🔥", "🌸", "🐺", "🗡️", "👁️", "🌿", "💀")
-
-    Dialog(onDismissRequest = onDismiss) {
-        Card(
-            colors = CardDefaults.cardColors(containerColor = colors.surface),
-            border = BorderStroke(1.5.dp, colors.borderMd),
-            shape = RoundedCornerShape(22.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 16.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .padding(20.dp)
-                    .verticalScroll(rememberScrollState())
-            ) {
+                
+                Spacer(modifier = Modifier.height(14.dp))
+                
+                // Quick Presets
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Create Character",
-                        style = SomnumTheme.getTextStyle(fontName, 18, isBold = true),
-                        color = colors.accent2
-                    )
-
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(24.dp)) {
-                        Text("✕", fontSize = 14.sp, color = colors.muted)
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // Emoji Picker Row
-                Text(
-                    text = "Icon",
-                    style = SomnumTheme.getTextStyle(fontName, 10, isBold = true),
-                    color = colors.accent2,
-                    letterSpacing = 2.sp
-                )
-
-                Spacer(modifier = Modifier.height(4.dp))
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    emojis.forEach { emoji ->
-                        val isSelected = selectedEmoji == emoji
-                        IconButton(
-                            onClick = { selectedEmoji = emoji },
+                    val presets = listOf("Food is ready!", "Not ready yet", "Almost ready...")
+                    presets.forEach { preset ->
+                        Button(
+                            onClick = {
+                                statusText = preset
+                                viewModel.updateMealStatus(preset)
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color.White,
+                                contentColor = ColorInk
+                            ),
+                            border = BorderStroke(1.dp, Color(0xFFD8CAA8)),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            shape = RoundedCornerShape(8.dp),
                             modifier = Modifier
-                                .size(38.dp)
-                                .background(
-                                    color = if (isSelected) colors.accent.copy(alpha = 0.2f) else colors.surface2,
-                                    shape = RoundedCornerShape(10.dp)
-                                )
-                                .border(
-                                    width = 1.5.dp,
-                                    color = if (isSelected) colors.accent2 else colors.border,
-                                    shape = RoundedCornerShape(10.dp)
-                                )
+                                .weight(1f)
+                                .height(36.dp)
+                                .testTag("preset_${preset.replace(" ", "_")}")
                         ) {
-                            Text(emoji, fontSize = 20.sp)
+                            Text(
+                                text = preset,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // Name field
+            }
+        }
+        
+        // Reminder Settings card
+        NoticeBoardCard {
+            Column(modifier = Modifier.padding(18.dp)) {
                 Text(
-                    text = "Name *",
-                    style = SomnumTheme.getTextStyle(fontName, 10, isBold = true),
-                    color = colors.accent2,
-                    letterSpacing = 2.sp
+                    text = "🔔 Notifications & Alarms",
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    color = ColorInk,
+                    modifier = Modifier.padding(bottom = 6.dp)
                 )
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    placeholder = { Text("e.g. Zara, Kai, The Oracle…", color = colors.muted) },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = colors.ink,
-                        unfocusedTextColor = colors.ink,
-                        focusedBorderColor = colors.accent2,
-                        unfocusedBorderColor = colors.border,
-                        focusedContainerColor = colors.surface2,
-                        unfocusedContainerColor = colors.surface2
-                    ),
-                    modifier = Modifier.fillMaxWidth().testTag("char_name_input")
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // Personality Field
                 Text(
-                    text = "Personality *",
-                    style = SomnumTheme.getTextStyle(fontName, 10, isBold = true),
-                    color = colors.accent2,
-                    letterSpacing = 2.sp
+                    text = "Lunch (12:30) and dinner (7:30) reminders only fire for you, the admin, in Asia/Dhaka timezone while this app is open.",
+                    fontSize = 12.sp,
+                    color = ColorInkSoft
                 )
-                OutlinedTextField(
-                    value = personality,
-                    onValueChange = { personality = it },
-                    placeholder = { Text("e.g. sarcastic, loyal, never admits when scared…", color = colors.muted) },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = colors.ink,
-                        unfocusedTextColor = colors.ink,
-                        focusedBorderColor = colors.accent2,
-                        unfocusedBorderColor = colors.border,
-                        focusedContainerColor = colors.surface2,
-                        unfocusedContainerColor = colors.surface2
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
+            }
+        }
+    }
+}
 
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // Greeting Field
+// ── ADMIN REQUESTS TAB ──
+@Composable
+fun AdminRequestsTab(viewModel: DiningHallViewModel, posts: List<BulletinPost>) {
+    val pending = remember(posts) {
+        posts.filter { it.status == "pending" }.sortedBy { it.timestamp }
+    }
+    
+    Column(
+        modifier = Modifier.fillMaxSize()
+    ) {
+        NoticeBoardCard {
+            Column(modifier = Modifier.padding(18.dp)) {
                 Text(
-                    text = "First Message *",
-                    style = SomnumTheme.getTextStyle(fontName, 10, isBold = true),
-                    color = colors.accent2,
-                    letterSpacing = 2.sp
+                    text = "Pending Notice Requests",
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                    color = ColorInk,
+                    modifier = Modifier.padding(bottom = 12.dp)
                 )
-                OutlinedTextField(
-                    value = greeting,
-                    onValueChange = { greeting = it },
-                    placeholder = { Text("What do they say when you open the chat? Sets their whole tone…", color = colors.muted) },
-                    minLines = 3,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = colors.ink,
-                        unfocusedTextColor = colors.ink,
-                        focusedBorderColor = colors.accent2,
-                        unfocusedBorderColor = colors.border,
-                        focusedContainerColor = colors.surface2,
-                        unfocusedContainerColor = colors.surface2
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Spacer(modifier = Modifier.height(20.dp))
-
-                Button(
-                    onClick = {
-                        if (name.isNotBlank() && personality.isNotBlank() && greeting.isNotBlank()) {
-                            viewModel.createCustomCompanion(name, selectedEmoji, personality, greeting)
-                            onDismiss()
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = colors.surface2),
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.5.dp, colors.borderMd),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
-                        .testTag("submit_char_creator_btn")
-                ) {
+                
+                if (pending.isEmpty()) {
                     Text(
-                        text = "✦ Bring Them to Life",
-                        style = SomnumTheme.getTextStyle(fontName, 11, isBold = true),
-                        color = colors.accent2,
-                        letterSpacing = 2.sp
+                        text = "No pending requests.",
+                        fontSize = 13.sp,
+                        fontStyle = FontStyle.Italic,
+                        color = ColorInkSoft,
+                        modifier = Modifier.padding(vertical = 12.dp)
                     )
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                    ) {
+                        items(pending) { p ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(ColorPaper2, shape = RoundedCornerShape(6.dp))
+                                    .drawBehind {
+                                        // Colored left border
+                                        drawLine(
+                                            color = ColorAccent,
+                                            start = Offset(0f, 0f),
+                                            end = Offset(0f, size.height),
+                                            strokeWidth = 6.dp.toPx()
+                                        )
+                                    }
+                                    .padding(start = 14.dp, top = 11.dp, bottom = 11.dp, end = 11.dp)
+                            ) {
+                                Text(
+                                    text = p.author,
+                                    fontFamily = FontFamily.Serif,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp,
+                                    color = ColorInk
+                                )
+                                Text(
+                                    text = p.text,
+                                    fontSize = 14.sp,
+                                    color = ColorInk,
+                                    modifier = Modifier.padding(vertical = 5.dp)
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Button(
+                                        onClick = { viewModel.approveNotice(p.id) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = ColorAccent),
+                                        shape = RoundedCornerShape(8.dp),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .height(34.dp)
+                                            .testTag("approve_${p.id}")
+                                    ) {
+                                        Text(
+                                            text = "Approve",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp,
+                                            color = Color(0xFF2A1704)
+                                        )
+                                    }
+                                    
+                                    Button(
+                                        onClick = { viewModel.rejectNotice(p.id) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = ColorRed),
+                                        shape = RoundedCornerShape(8.dp),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .height(34.dp)
+                                            .testTag("reject_${p.id}")
+                                    ) {
+                                        Text(
+                                            text = "Reject",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-// ── CUSTOM COMPONENT: BOTTOM NAVIGATION ROW ──
+// ── ADMIN STUDENTS TAB ──
 @Composable
-fun BottomNavRow(
-    currentTab: String,
-    onTabSelected: (String) -> Unit,
-    onCreateClicked: () -> Unit,
-    colors: CustomThemeColors,
-    fontName: String
+fun AdminStudentsTab(viewModel: DiningHallViewModel, students: List<Student>, myStudentId: String) {
+    var newStudentName by remember { mutableStateOf("") }
+    
+    val sortedStudents = remember(students) {
+        students.sortedBy { it.name.lowercase() }
+    }
+    
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        contentPadding = PaddingValues(bottom = 32.dp)
+    ) {
+        // Add Student form card
+        item {
+            NoticeBoardCard {
+                Column(modifier = Modifier.padding(18.dp)) {
+                    Text(
+                        text = "Add Student",
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        color = ColorInk,
+                        modifier = Modifier.padding(bottom = 10.dp)
+                    )
+                    
+                    OutlinedTextField(
+                        value = newStudentName,
+                        onValueChange = { newStudentName = it },
+                        placeholder = { Text("Student name", color = ColorMuted) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(8.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = ColorAccent,
+                            unfocusedBorderColor = Color(0xFFD8CAA8),
+                            focusedTextColor = ColorInk,
+                            unfocusedTextColor = ColorInk,
+                            focusedContainerColor = Color.White,
+                            unfocusedContainerColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_add_student_input")
+                    )
+                    
+                    Spacer(modifier = Modifier.height(10.dp))
+                    
+                    Button(
+                        onClick = {
+                            if (newStudentName.trim().isNotBlank()) {
+                                viewModel.addStudent(newStudentName.trim())
+                                newStudentName = ""
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = ColorAccent),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_add_student_btn")
+                    ) {
+                        Text(
+                            text = "Add Student",
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF2A1704)
+                        )
+                    }
+                }
+            }
+        }
+        
+        // Students List card
+        item {
+            NoticeBoardCard {
+                Column(modifier = Modifier.padding(18.dp)) {
+                    Text(
+                        text = "All Students",
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        color = ColorInk,
+                        modifier = Modifier.padding(bottom = 14.dp)
+                    )
+                    
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        sortedStudents.forEach { s ->
+                            val isMe = s.id == myStudentId
+                            Column(
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = s.name + if (s.isAdmin) " 👑" else "",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp,
+                                            color = ColorInk
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        BadgePickupState(s.pickedUp)
+                                    }
+                                    
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (!s.isAdmin) {
+                                            Button(
+                                                onClick = { viewModel.promoteToAdmin(s.id) },
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = Color.White,
+                                                    contentColor = ColorInkSoft
+                                                ),
+                                                border = BorderStroke(1.dp, Color(0xFFD8CAA8)),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                                shape = RoundedCornerShape(8.dp),
+                                                modifier = Modifier
+                                                    .height(30.dp)
+                                                    .testTag("promote_${s.id}")
+                                            ) {
+                                                Text(
+                                                    text = "Make Admin",
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 11.sp
+                                                )
+                                            }
+                                        }
+                                        
+                                        if (!isMe) {
+                                            Button(
+                                                onClick = { viewModel.removeStudent(s.id) },
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = ColorRed,
+                                                    contentColor = Color.White
+                                                ),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                                shape = RoundedCornerShape(8.dp),
+                                                modifier = Modifier
+                                                    .height(30.dp)
+                                                    .testTag("remove_${s.id}")
+                                            ) {
+                                                Text(
+                                                    text = "Remove",
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 11.sp
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(10.dp))
+                                DashedDivider()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ── ADMIN BULLETIN TAB ──
+@Composable
+fun AdminBulletinTab(viewModel: DiningHallViewModel, posts: List<BulletinPost>) {
+    var adminNoticeText by remember { mutableStateOf("") }
+    var adminMsg by remember { mutableStateOf("") }
+    
+    val approved = remember(posts) {
+        posts.filter { it.status == "approved" }.sortedByDescending { it.timestamp }
+    }
+    
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        contentPadding = PaddingValues(bottom = 32.dp)
+    ) {
+        // Direct post notice card
+        item {
+            NoticeBoardCard {
+                Column(modifier = Modifier.padding(18.dp)) {
+                    Text(
+                        text = "Post a Notice",
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        color = ColorInk,
+                        modifier = Modifier.padding(bottom = 10.dp)
+                    )
+                    
+                    OutlinedTextField(
+                        value = adminNoticeText,
+                        onValueChange = { adminNoticeText = it },
+                        placeholder = { Text("Write an announcement...", color = ColorMuted) },
+                        shape = RoundedCornerShape(8.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = ColorAccent,
+                            unfocusedBorderColor = Color(0xFFD8CAA8),
+                            focusedTextColor = ColorInk,
+                            unfocusedTextColor = ColorInk,
+                            focusedContainerColor = Color.White,
+                            unfocusedContainerColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(80.dp)
+                            .testTag("admin_bulletin_input")
+                    )
+                    
+                    Spacer(modifier = Modifier.height(10.dp))
+                    
+                    Button(
+                        onClick = {
+                            if (adminNoticeText.trim().isBlank()) {
+                                adminMsg = "Write something first."
+                                return@Button
+                            }
+                            viewModel.submitBulletinPost(adminNoticeText.trim(), autoApprove = true)
+                            adminNoticeText = ""
+                            adminMsg = "Posted!"
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = ColorAccent),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_post_bulletin_btn")
+                    ) {
+                        Text(
+                            text = "Post Notice",
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF2A1704)
+                        )
+                    }
+                    
+                    if (adminMsg.isNotEmpty()) {
+                        Text(
+                            text = adminMsg,
+                            fontSize = 12.sp,
+                            color = ColorInkSoft,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                    }
+                }
+            }
+        }
+        
+        // Approved Notices list
+        item {
+            val groups = remember(approved) { groupByDate(approved) }
+            
+            NoticeBoardCard {
+                Column(modifier = Modifier.padding(18.dp)) {
+                    Text(
+                        text = "Approved Notices",
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        color = ColorInk,
+                        modifier = Modifier.padding(bottom = 14.dp)
+                    )
+                    
+                    if (groups.isEmpty()) {
+                        Text(
+                            text = "Nothing posted yet.",
+                            fontSize = 13.sp,
+                            fontStyle = FontStyle.Italic,
+                            color = ColorInkSoft,
+                            modifier = Modifier.padding(vertical = 12.dp)
+                        )
+                    } else {
+                        // Keeps track of which dates are currently expanded in accordion
+                        var expandedDates by remember { mutableStateOf(setOf<String>()) }
+                        
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            groups.forEach { group ->
+                                val isOpen = expandedDates.contains(group.label)
+                                Column(
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                expandedDates = if (isOpen) {
+                                                    expandedDates - group.label
+                                                } else {
+                                                    expandedDates + group.label
+                                                }
+                                            }
+                                            .padding(vertical = 12.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = group.label,
+                                            fontFamily = FontFamily.Serif,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.sp,
+                                            color = ColorInk
+                                        )
+                                        Icon(
+                                            imageVector = if (isOpen) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowRight,
+                                            contentDescription = null,
+                                            tint = ColorInkSoft
+                                        )
+                                    }
+                                    
+                                    AnimatedVisibility(
+                                        visible = isOpen,
+                                        enter = expandVertically() + fadeIn(),
+                                        exit = shrinkVertically() + fadeOut()
+                                    ) {
+                                        Column(
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.padding(bottom = 10.dp)
+                                        ) {
+                                            group.posts.forEach { post ->
+                                                Column(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .background(ColorPaper2, shape = RoundedCornerShape(6.dp))
+                                                        .drawBehind {
+                                                            drawLine(
+                                                                color = ColorAccent,
+                                                                start = Offset(0f, 0f),
+                                                                end = Offset(0f, size.height),
+                                                                strokeWidth = 3.dp.toPx()
+                                                            )
+                                                        }
+                                                        .padding(11.dp)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.Top
+                                                    ) {
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text(
+                                                                text = post.author,
+                                                                fontFamily = FontFamily.Serif,
+                                                                fontWeight = FontWeight.Bold,
+                                                                fontSize = 13.sp,
+                                                                color = ColorInk
+                                                            )
+                                                            Text(
+                                                                text = post.text,
+                                                                fontSize = 14.sp,
+                                                                color = ColorInk,
+                                                                modifier = Modifier.padding(vertical = 4.dp)
+                                                            )
+                                                            Text(
+                                                                text = timeAgo(post.timestamp),
+                                                                fontSize = 11.sp,
+                                                                color = ColorInkSoft
+                                                            )
+                                                        }
+                                                        
+                                                        IconButton(
+                                                            onClick = { viewModel.rejectNotice(post.id) },
+                                                            modifier = Modifier.size(24.dp)
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.Delete,
+                                                                contentDescription = "Delete post",
+                                                                tint = ColorRed,
+                                                                modifier = Modifier.size(16.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    DashedDivider()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ── SHARED TOP HEADER BAR ──
+@Composable
+fun TopHeaderBar(
+    title: String,
+    subtitle: String,
+    isAdmin: Boolean = false,
+    onSwitchClicked: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(colors.surface2)
-            .border(width = 1.dp, color = colors.border, shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
-            .windowInsetsPadding(WindowInsets.navigationBars)
-            .height(58.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .drawBehind {
+                // Dashed border at the bottom
+                val dashLength = 12f
+                val gapLength = 12f
+                var startX = 0f
+                while (startX < size.width) {
+                    drawLine(
+                        color = ColorChalkboardBorder,
+                        start = Offset(startX, size.height),
+                        end = Offset(startX + dashLength, size.height),
+                        strokeWidth = 1.dp.toPx()
+                    )
+                    startX += dashLength + gapLength
+                }
+            }
+            .padding(bottom = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        IconButton(
-            onClick = { onTabSelected("explore") },
-            modifier = Modifier.weight(1f)
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("🧭", fontSize = 20.sp, color = if (currentTab == "explore") colors.accent2 else colors.muted)
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "Explore",
-                    style = SomnumTheme.getTextStyle(fontName, 8, isBold = currentTab == "explore"),
-                    color = if (currentTab == "explore") colors.accent2 else colors.muted
+                    text = title,
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 22.sp,
+                    color = ColorText
                 )
+                if (isAdmin) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .background(ColorAccent, shape = CircleShape)
+                            .padding(horizontal = 9.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = "ADMIN",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            color = Color(0xFF241505)
+                        )
+                    }
+                }
             }
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                fontSize = 12.sp,
+                color = ColorMuted
+            )
         }
-
-        IconButton(
-            onClick = { onTabSelected("chats") },
-            modifier = Modifier.weight(1f)
+        
+        Button(
+            onClick = onSwitchClicked,
+            colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.06f)),
+            border = BorderStroke(1.dp, ColorChalkboardBorder),
+            shape = RoundedCornerShape(8.dp),
+            contentPadding = PaddingValues(horizontal = 13.dp, vertical = 8.dp),
+            modifier = Modifier
+                .height(34.dp)
+                .testTag("switch_identity_button")
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("💬", fontSize = 20.sp, color = if (currentTab == "chats") colors.accent2 else colors.muted)
-                Text(
-                    "Chats",
-                    style = SomnumTheme.getTextStyle(fontName, 8, isBold = currentTab == "chats"),
-                    color = if (currentTab == "chats") colors.accent2 else colors.muted
-                )
-            }
+            Text(
+                text = "Switch",
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp,
+                color = ColorText
+            )
         }
+    }
+}
 
-        // Create character floating action item built into bottom navigation
+// ── SIGNATURE CHALKBOARD MEAL STATUS CARD ──
+@Composable
+fun ChalkboardStatusCard(mealStatus: MealStatus) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("meal_status_card"),
+        colors = CardDefaults.cardColors(containerColor = ColorChalkboard),
+        border = BorderStroke(1.dp, ColorChalkboardBorder),
+        shape = RoundedCornerShape(8.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+    ) {
         Box(
             modifier = Modifier
-                .size(52.dp)
-                .background(colors.surface, shape = CircleShape)
-                .border(width = 1.dp, color = colors.borderMd, shape = CircleShape)
-                .clickable(onClick = onCreateClicked),
-            contentAlignment = Alignment.Center
+                .fillMaxWidth()
+                .drawBehind {
+                    // Small green circular peg top-left
+                    drawCircle(
+                        color = ColorGreen,
+                        radius = 7.dp.toPx(),
+                        center = Offset(22.dp.toPx(), -3.dp.toPx())
+                    )
+                }
+                .padding(18.dp)
         ) {
-            Text("＋", fontSize = 24.sp, color = colors.accent2)
-        }
-
-        IconButton(
-            onClick = { onTabSelected("profile") },
-            modifier = Modifier.weight(1f)
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("👤", fontSize = 20.sp, color = if (currentTab == "profile") colors.accent2 else colors.muted)
+            Column {
                 Text(
-                    "Profile",
-                    style = SomnumTheme.getTextStyle(fontName, 8, isBold = currentTab == "profile"),
-                    color = if (currentTab == "profile") colors.accent2 else colors.muted
+                    text = "Meal Status",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.2.sp,
+                    color = ColorChalkboardMuted
                 )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = mealStatus.text,
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 25.sp,
+                    color = ColorChalkboardText
+                )
+                if (mealStatus.updatedAt != null) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Updated ${timeAgo(mealStatus.updatedAt)}",
+                        fontSize = 12.sp,
+                        color = ColorChalkboardMuted
+                    )
+                }
             }
         }
     }
+}
+
+// ── NOTICE BULLETIN BOARD (COLLAPSIBLE DATE GROUPS) ──
+@Composable
+fun NoticeBulletinBoard(approvedPosts: List<BulletinPost>) {
+    val groups = remember(approvedPosts) { groupByDate(approvedPosts) }
+    var expandedDates by remember { mutableStateOf(setOf<String>()) }
+    
+    NoticeBoardCard {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Text(
+                text = "Notice Bulletin",
+                fontFamily = FontFamily.Serif,
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp,
+                color = ColorInk,
+                modifier = Modifier.padding(bottom = 12.dp)
+            )
+            
+            if (groups.isEmpty()) {
+                Text(
+                    text = "No notices yet.",
+                    fontSize = 13.sp,
+                    fontStyle = FontStyle.Italic,
+                    color = ColorInkSoft,
+                    modifier = Modifier.padding(vertical = 12.dp)
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    groups.forEach { group ->
+                        val isOpen = expandedDates.contains(group.label)
+                        Column(
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        expandedDates = if (isOpen) {
+                                            expandedDates - group.label
+                                        } else {
+                                            expandedDates + group.label
+                                        }
+                                    }
+                                    .padding(vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = group.label,
+                                    fontFamily = FontFamily.Serif,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                    color = ColorInk
+                                )
+                                Icon(
+                                    imageVector = if (isOpen) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = ColorInkSoft
+                                )
+                            }
+                            
+                            AnimatedVisibility(
+                                visible = isOpen,
+                                enter = expandVertically() + fadeIn(),
+                                exit = shrinkVertically() + fadeOut()
+                            ) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(bottom = 12.dp)
+                                ) {
+                                    group.posts.forEach { post ->
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .background(ColorPaper2, shape = RoundedCornerShape(6.dp))
+                                                .drawBehind {
+                                                    // Left accent line
+                                                    drawLine(
+                                                        color = ColorAccent,
+                                                        start = Offset(0f, 0f),
+                                                        end = Offset(0f, size.height),
+                                                        strokeWidth = 3.dp.toPx()
+                                                    )
+                                                }
+                                                .padding(horizontal = 13.dp, vertical = 11.dp)
+                                        ) {
+                                            Text(
+                                                text = post.author,
+                                                fontFamily = FontFamily.Serif,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 13.sp,
+                                                color = ColorInk
+                                            )
+                                            Text(
+                                                text = post.text,
+                                                fontSize = 14.sp,
+                                                color = ColorInk,
+                                                modifier = Modifier.padding(vertical = 4.dp)
+                                            )
+                                            Text(
+                                                text = timeAgo(post.timestamp),
+                                                fontSize = 11.sp,
+                                                color = ColorInkSoft
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            DashedDivider()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ── CUSTOM REUSABLE NOTICE BOARD CARD (PAPER TEXTURE LOOK) ──
+@Composable
+fun NoticeBoardCard(content: @Composable () -> Unit) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = ColorPaper),
+        shape = RoundedCornerShape(6.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .drawBehind {
+                // Replicate the orange top-left paper pin
+                drawCircle(
+                    color = ColorAccent,
+                    radius = 7.dp.toPx(),
+                    center = Offset(22.dp.toPx(), -3.dp.toPx())
+                )
+            }
+    ) {
+        content()
+    }
+}
+
+// ── ACCENT STATE BADGE ──
+@Composable
+fun BadgePickupState(pickedUp: Boolean) {
+    val bgColor = if (pickedUp) ColorGreen.copy(alpha = 0.16f) else ColorRed.copy(alpha = 0.13f)
+    val txtColor = if (pickedUp) Color(0xFF4B6944) else Color(0xFFA3392F)
+    val text = if (pickedUp) "Picked up" else "Not picked"
+    
+    Box(
+        modifier = Modifier
+            .background(bgColor, shape = CircleShape)
+            .padding(horizontal = 11.dp, vertical = 5.dp)
+    ) {
+        Text(
+            text = text,
+            fontWeight = FontWeight.Bold,
+            fontSize = 11.sp,
+            color = txtColor
+        )
+    }
+}
+
+// ── DASHED DIVIDER ROW ──
+@Composable
+fun DashedDivider() {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(1.dp)
+            .drawBehind {
+                val dashLength = 8f
+                val gapLength = 8f
+                var startX = 0f
+                while (startX < size.width) {
+                    drawLine(
+                        color = Color(0xFFD8CAA8),
+                        start = Offset(startX, 0f),
+                        end = Offset(startX + dashLength, 0f),
+                        strokeWidth = 1.dp.toPx()
+                    )
+                    startX += dashLength + gapLength
+                }
+            }
+    )
 }
